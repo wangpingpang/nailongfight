@@ -1,19 +1,21 @@
 {
   "schema": 1,
-  "version": "0.2.0-rc.1+8cd3728b4104",
+  "version": "0.2.0-rc.2+734ec2074a55",
   "entry": "index.html",
-  "entry_bytes": 21975104,
-  "entry_sha256": "372b2d9c472a5ff83d3f6c509dca4924ff9d6ea19d3ac831120ea782991aa8f3",
-  "canonical_content_sha256": "8cd3728b4104f86ac7785494e5be1b9926b584f7550b6534b8788b7ac7fba0cc",
+  "entry_bytes": 21980679,
+  "entry_sha256": "c693400932b9c81dfa5cb1ce25cbbf2a4497fc0be378b2710c81a06ce3ead774",
+  "canonical_content_sha256": "734ec2074a555190560b2f4d3fd6d37ddd3576207b54fd711384de3538981bbd",
   "base_sha256": "e3baced22fab7fa90989c507c212ee5f56da2986056444df3e154febc3957d16",
   "overrides_sha256": {
+    "combat.mjs": "2d38ca1b0a9166510bfa926c55ad5bc492cf9fb35c5c62532cd1bcfaca83bdb4",
+    "front/ultimate-ready.css": "3935cebbed05985d6bc08ec3c3c9a26277a76a9a18c3ade76d60e8e5ef930f36",
     "inline-game-config.json": "f9239adcd867955065cfa9c414e674004ed4770b91ab9ba2b13685c0d622e092",
-    "main.mjs": "b420326d875ad30f6038f65a4cc62c08a7364bfc45ad8153efe2e2fe85b3d670",
-    "online-room.mjs": "43d38dc478da342d4a3cf396efa7b6af1f4b70a20ea6210894418f3e225064b8",
+    "main.mjs": "8e48110a00b8c68b02d806c7e8d034feff59dcd4163cda0c9d20e1101a185d67",
+    "online-room.mjs": "fa67a500476aa7349ef13913cd68221528af8909e156842a0ed8770f84b039ef",
     "playtest-log.mjs": "9c89da416499df02eca688d6c4b6d529606a57701d004a207abeb7ec55ed40aa",
     "progress.mjs": "ce35932a2928cce9321fa85716e3b18c2461ea0e573d7866d8f17ac24594f5df",
     "room-lobby.mjs": "a8e442e2b87bd9f9f369a56e4a1759e72257f688fafce5ef7743892b8b707d45",
-    "ui.mjs": "d62f7452b2c158ebe0af1ba4b3135945ac724b7783be6690022c81af9410f301"
+    "ui.mjs": "26d0175b2d0fd18a5143ef5bbc7f20175547faa80113ddae53725204d8df854b"
   },
   "content_profile_sha256": null
 }

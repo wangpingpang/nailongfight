@@ -1,3 +1,62 @@
+diff --git a/combat.mjs b/combat.mjs
+index 007816f..554cef3 100644
+--- a/combat.mjs
++++ b/combat.mjs
+@@ -153,6 +153,13 @@ function castAction(b, a, button, input) {
+ function applyInput(b, a, input) {
+   let pending = a.buffered
+   if (pending && pending.expires < b.frame) pending = a.buffered = null
++  const r = b.config.rules
++  const c = b.config.characters[a.characterId]
++  const nearRecovery = a.cast && a.duration - a.age <= r.inputBuffer
++  const nearCancel = a.state === 'BASIC' && a.cast?.firstHit != null &&
++    a.cast.basicIndex < c.basic.length - 1 && b.frame + r.inputBuffer >= a.cast.firstHit + r.cancelAfterHitFrames
++  // Evaluate execution and reservation in the same order. A reserved action
++  // owns its first legal frame even if a lower-priority button is tapped next.
+   for (const button of priority) {
+     if (!input[button] && pending?.button !== button) continue
+     const accepted = button === 'defend' ? evade(b, a, input) : castAction(b, a, button, input)
+@@ -160,19 +167,10 @@ function applyInput(b, a, input) {
+       a.buffered = null
+       return
+     }
+-  }
+-  // Buffer one edge near recovery, or near the on-hit cancel window. Rejected
+-  // defense, missing resources and cooldown presses cannot turn into later casts.
+-  if (!a.cast) return
+-  const r = b.config.rules
+-  const nearRecovery = a.duration - a.age <= r.inputBuffer
+-  const nearCancel = a.state === 'BASIC' && a.cast.firstHit !== null &&
+-    a.cast.basicIndex < b.config.characters[a.characterId].basic.length - 1
+-  if (!nearCancel && !nearRecovery) return
+-  const c = b.config.characters[a.characterId]
+-  for (const button of priority.slice(1)) {
+-    const skillId = button === 'basic' ? c.basic[0] : c[button]
+-    if (input[button] && skillId && !a.cooldowns[button] && a.energy >= b.config.skills[skillId].cost) {
++    if (pending?.button === button) return
++    if (button === 'defend' || !(nearRecovery || (nearCancel && button !== 'ult'))) continue
++    const skill = b.config.skills[button === 'basic' ? c.basic[0] : c[button]]
++    if (skill && !a.cooldowns[button] && a.energy >= skill.cost) {
+       a.buffered = { button, expires: b.frame + r.inputBuffer }
+       return
+     }
+@@ -565,5 +563,16 @@ export function stepBattle(b, intents = {}) {
+   updatePerformance(b, attacks)
+   decide(b)
+   if (b.result) b.entities = []
++  // The relay can skip render frames. Carry the transition on the actor snapshot as well as the event trail.
++  for (const actor of b.actors) {
++    const ult = b.config.skills[b.config.characters[actor.characterId].ult]
++    const ready = !b.result && actor.hp > 0 && ult && actor.energy >= ult.cost && !actor.cooldowns.ult
++    if (!ready) {
++      if (actor.ultimateReadyFrame != null) actor.ultimateReadyFrame = null
++    } else if (actor.ultimateReadyFrame == null) {
++      actor.ultimateReadyFrame = b.frame
++      b.events.push({type:'ultimate-ready', actorId:actor.id, frame:b.frame})
++    }
++  }
+   return b
+ }
 diff --git a/inline-game-config.json b/inline-game-config.json
 index e219d76..b66295c 100644
 --- a/inline-game-config.json
@@ -20,7 +79,7 @@ index e219d76..b66295c 100644
        "courier",
        "nailong",
 diff --git a/main.mjs b/main.mjs
-index ffd0043..bdb9c3b 100644
+index ffd0043..9cc6280 100644
 --- a/main.mjs
 +++ b/main.mjs
 @@ -10,7 +10,10 @@ import {createImpactAudio} from 'game/impact-audio.mjs';
@@ -34,7 +93,15 @@ index ffd0043..bdb9c3b 100644
  let config, store, profile, input, clock, battle, choice;
  let phase = 'menu';
  let generation = 0;
-@@ -40,16 +43,25 @@ const ui = createUI(root, {
+@@ -30,6 +33,7 @@ const ui = createUI(root, {
+   onRoomScene: id => online.selectScene(id),
+   onRoomReady: () => online.ready(),
+   onRoomStart: () => online.start(),
++  onRoomRematch: id => {if(phase==='result')online.requestRematch(id);},
+   onRoomExit: () => exitMatch(),
+   onDoorPreview: () => audio.previewDoor(),
+   onStopPreview: () => audio.stopPerformance(),
+@@ -40,16 +44,25 @@ const ui = createUI(root, {
      applyProfile(await store.updateSettings(next));
    },
    onSelectCharacter: async id => {
@@ -63,7 +130,7 @@ index ffd0043..bdb9c3b 100644
    }
  });
  
-@@ -126,6 +138,7 @@ async function startMatch(request) {
+@@ -126,6 +139,7 @@ async function startMatch(request) {
      choice = {...request, sceneId:scene.id};
      controllers = new Map();
      if (mode === 'pve') startStage(battle, stageId);
@@ -71,7 +138,7 @@ index ffd0043..bdb9c3b 100644
      clock = createClock(config.rules.tickRate, tick);
      phase = 'playing';
      input.setActive(true);
-@@ -174,6 +187,7 @@ function tick() {
+@@ -174,6 +188,7 @@ function tick() {
      }
    }
    stepBattle(battle, intents);
@@ -79,7 +146,7 @@ index ffd0043..bdb9c3b 100644
    if(battle.onlineRole==='host')online.track(battle);
    recordBattleFeedback(battle);
    if (battle.mode === 'pve') tickStage(battle);
-@@ -208,9 +222,12 @@ async function settle() {
+@@ -208,9 +223,12 @@ async function settle() {
    if (announce && !document.hidden && document.hasFocus?.() !== false) audio.victory(finished);
    phase = 'result';
    ui.showResult(finished, receipt);
@@ -92,7 +159,7 @@ index ffd0043..bdb9c3b 100644
    if(online?.role) {
      input?.clear();
      if(online.role==='guest') online.localIntent({});
-@@ -244,6 +261,7 @@ function resume() {
+@@ -244,6 +262,7 @@ function resume() {
  }
  
  function exitMatch() {
@@ -100,7 +167,7 @@ index ffd0043..bdb9c3b 100644
    const url=new URL(location.href);
    if(url.protocol!=='file:' && (url.searchParams.has('room')||url.searchParams.has('mode'))) {
      url.searchParams.delete('room');url.searchParams.delete('mode');
-@@ -298,6 +316,7 @@ function receivePeerFrame(snap) {
+@@ -298,6 +317,7 @@ function receivePeerFrame(snap) {
    animatePeerPosition();
  }
  function redraw(now) {
@@ -108,7 +175,7 @@ index ffd0043..bdb9c3b 100644
    if (phase === 'countdown') {
      const left = Math.ceil((resumeAt - now) / 1000);
      if (left > 0) ui.showCountdown(left);
-@@ -321,7 +340,7 @@ function redraw(now) {
+@@ -321,7 +341,7 @@ function redraw(now) {
    requestAnimationFrame(redraw);
  }
  
@@ -117,7 +184,7 @@ index ffd0043..bdb9c3b 100644
  window.addEventListener('blur', pause);
  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
  window.addEventListener('keydown', e => {
-@@ -343,12 +362,16 @@ try {
+@@ -343,12 +363,16 @@ try {
      config:()=>config,view:state=>ui.updateOnline(state),begin:startMatch,receive:receivePeerFrame,
      connection:text=>{if(battle?.onlineRole)battle.connectionHint=text;},
      end:reason=>{
@@ -136,7 +203,7 @@ index ffd0043..bdb9c3b 100644
    if(query.get('room'))openRoom(query.get('room'));
    else if(query.get('mode')==='online')openRoom();
 diff --git a/online-room.mjs b/online-room.mjs
-index 7f800fb..99601cb 100644
+index 7f800fb..d92e167 100644
 --- a/online-room.mjs
 +++ b/online-room.mjs
 @@ -2,7 +2,7 @@ const edgeKeys = ['basic','s1','s2','defend','ult'];
@@ -148,7 +215,7 @@ index 7f800fb..99601cb 100644
  export const roomCode = text => String(text || '').trim().toUpperCase();
  export const validRoomCode = code => /^[A-Z0-9]{8}$/.test(code);
  
-@@ -61,14 +61,14 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+@@ -61,14 +61,15 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
      const s=session;
      const peer=s?.peer;
      const invite=new URL(location.href);
@@ -160,13 +227,14 @@ index 7f800fb..99601cb 100644
      if(!/^#t=[A-Za-z0-9_-]{43}$/.test(invite.hash))invite.hash='';
      if(s) invite.searchParams.set('room',s.code);
      const state={role:s?.role||null,code:s?.code||'',inviteUrl:s && canShareURL?invite.href:'',
++      matchId:s?.match?.id,rematchRequested:!!s?.vote,peerRequested:!!s?.match && peer?.vote===s.match.id,
        fighter:selected||game().roster[0],scene:(s?.role==='guest' && game().scenes[peer?.scene]?peer.scene:scene)||game().defaultScene,peerFighter:peer?.fighter||null,
 -      peerOutfit:wardrobe.forFighter(peer?.fighter,peer?.outfit),peerReady:!!peer?.ready,peerJoined:!!s?.joined,ready:!!s?.ready,busy:pending,message};
 +      peerOutfit:wardrobe.forFighter(peer?.fighter,peer?.outfit),peerBuild:peer?.edition || '',peerReady:!!peer?.ready,peerJoined:!!s?.joined,ready:!!s?.ready,busy:pending,message};
      const key=JSON.stringify(state);
      if(key!==uiKey) {uiKey=key;view(state);}
      return state;
-@@ -85,19 +85,31 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+@@ -85,19 +86,31 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
        return data;
      } finally {clearTimeout(timer);}
    }
@@ -204,25 +272,81 @@ index 7f800fb..99601cb 100644
    }
    function discard() {
      generation++;
-@@ -135,7 +147,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+@@ -107,7 +120,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+   }
+   function stop(s,reason) {
+     if(s!==session) return;
+-    discard();end(reason);
++    discard();message=reason;describe();end(reason);
+   }
+   function select(id) {
+     if(!game().roster.includes(id)||session?.match) return;
+@@ -135,9 +148,8 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
          catch(e) {if(attempt||e.status||serial!==generation)throw e;}
        }
        if(!validRoomCode(data.room)||!['guest','host'].includes(data.role)||!data.token)throw Error('房间服务响应无效');
 -      const s={code:data.room,role:data.role,token:data.token,seq:0,peerSeq:0,lastGood:Date.now(),peer:null,joined:false,
+-        ready:false,match:null,loaded:false,finished:'',finalAck:false,guestInput:idle(),remoteInput:idle(),edges:[],remoteEdges:[],
+-        edgeSeq:0,receivedEdge:0,ack:0,trail:[],track:null};
 +      const s={code:data.room,role:data.role,token:data.token,build:game().version,seq:0,peerSeq:0,lastGood:Date.now(),peer:null,joined:false,
-         ready:false,match:null,loaded:false,finished:'',finalAck:false,guestInput:idle(),remoteInput:idle(),edges:[],remoteEdges:[],
-         edgeSeq:0,receivedEdge:0,ack:0,trail:[],track:null};
++        ready:false,match:null,loaded:false,finished:''};
        if(serial!==generation){void leaveSeat(s);return;}
-@@ -170,7 +182,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+       if(!selected)selected=game().roster[0]; if(!scene)scene=game().defaultScene;
+       session=s;pending=false;message='';describe();void poll(s);
+@@ -151,41 +163,62 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+       cfg.roster.includes(match.p1) && cfg.roster.includes(match.p2) && Object.hasOwn(cfg.scenes,match.scene);
+   }
+   async function launch(s,m) {
+-    if(!validMatch(m)||s.match) return;
++    if(!validMatch(m))return;
++    if(s.match && (m.previous!==s.match.id || m.id===s.match.id || s.vote!==s.match.id))return;
+     // Wardrobe is visual: an older peer can omit these optional relay fields.
+     const remoteStyles=m.outfits || {};
+     const skinP2=remoteStyles.p2 ?? (s.role==='guest' ? currentOutfit(m.p2) : undefined);
+     const outfits={p1:wardrobe.forFighter(m.p1,remoteStyles.p1),p2:wardrobe.forFighter(m.p2,skinP2)};
+-    s.match={id:m.id,p1:m.p1,p2:m.p2,scene:m.scene,outfits};
++    s.match={id:m.id,p1:m.p1,p2:m.p2,scene:m.scene,outfits,previous:m.previous};
++    Object.assign(s,{vote:'',loaded:false,finished:'',finalAck:false,guestInput:idle(),remoteInput:idle(),edges:[],remoteEdges:[],
++      edgeSeq:0,receivedEdge:0,ack:0,trail:[],track:null});
++    describe();
+     try {
+       const ok=await begin({mode:'pvp',characterId:m.p1,opponentId:m.p2,sceneId:m.scene,onlineRole:s.role,networkMatch:m.id,sacredSkins:outfits});
+       if(s!==session)return;
+       if(!ok) {stop(s,'载入联机战斗失败');return;}
+       s.loaded=true;
+-      if(s.role==='guest' && s.peer?.snapshot)receive(s.peer.snapshot);
++      if(s.role==='guest' && s.peer?.match?.id===m.id && s.peer.snapshot) {
++        receive(s.peer.snapshot);
++        if(s.peer.snapshot.result)s.finished=m.id;
++      }
+     } catch {stop(s,'载入联机战斗失败');}
+   }
+   function start() {
+     const s=session; if(!s||s.role!=='host'||s.match||!s.peer?.ready||!s.joined)return;
      void launch(s,{id:crypto.randomUUID(),p1:selected,p2:s.peer.fighter,scene,outfits:{p1:currentOutfit(selected),p2:wardrobe.forFighter(s.peer.fighter,s.peer.outfit)}});
    }
++  function startRematchIfAgreed(s) {
++    if(s.role!=='host' || !s.track?.result)return;
++    const m=s.match;
++    if(s.vote===m.id && s.peer?.match?.id===m.id && s.peer.finished===m.id && s.peer.vote===m.id) {
++      void launch(s,{...m,previous:m.id,id:crypto.randomUUID()});
++    }
++  }
++  function requestRematch(id) {
++    const s=session;
++    if(!s?.match || s.match.id!==id || s.vote===id)return;
++    if(s.role==='host' ? !s.track?.result : s.finished!==id)return;
++    s.vote=id;describe();startRematchIfAgreed(s);
++  }
    function payload(s) {
 -    const data={v:1,edition,fighter:s.match?(s.role==='guest'?s.match.p2:s.match.p1):selected,scene:s.match?.scene||scene,ready:s.ready,match:s.match,loaded:s.loaded,finished:s.finished};
 +    const data={v:1,edition:s.build,fighter:s.match?(s.role==='guest'?s.match.p2:s.match.p1):selected,scene:s.match?.scene||scene,ready:s.ready,match:s.match,loaded:s.loaded,finished:s.finished};
      data.outfit=s.match ? s.match.outfits[s.role==='guest'?'p2':'p1'] : currentOutfit(selected);
      if(!s.match)return data;
++    data.vote=s.vote;
      if(s.role==='host' && s.track) data.snapshot=snapshotOf(s.track,s.trail,s.ack);
-@@ -179,8 +191,8 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     if(s.role==='guest')Object.assign(data,{input:s.guestInput,edges:s.edges});
+     return data;
    }
    function consume(s,peer) {
      if(!peer) return;
@@ -233,7 +357,29 @@ index 7f800fb..99601cb 100644
        return;
      }
      if(!game().roster.includes(peer.fighter)) return;
-@@ -209,15 +221,15 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     s.peer=peer;
+-    if(s.role==='guest' && peer.match && !s.match)void launch(s,peer.match);
++    if(s.role==='guest' && peer.match && peer.match.id!==s.match?.id)void launch(s,peer.match);
+     if(!s.match||s.match.id!==peer.match?.id)return;
+     if(s.role==='host') {
+       if(peer.finished===s.match.id)s.finalAck=true;
+@@ -195,9 +228,14 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+         s.receivedEdge=edge.id;
+         s.remoteEdges.push({id:edge.id,...Object.fromEntries(edgeKeys.map(k=>[k,edge[k]===true]))});
+       }
++      if(s.track?.result){describe();startRematchIfAgreed(s);}
+     } else if(peer.snapshot) {
+       const ack=peer.snapshot.ack??0; s.edges=s.edges.filter(e=>e.id>ack);
+-      if(s.loaded){receive(peer.snapshot);if(peer.snapshot.result)s.finished=s.match.id;}
++      if(s.loaded && s.finished!==s.match.id) {
++        receive(peer.snapshot);
++        if(peer.snapshot.result)s.finished=s.match.id;
++      }
++      if(s.finished===s.match.id)describe();
+     }
+   }
+   async function poll(s) {
+@@ -209,22 +247,22 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
          s.lastGood=Date.now();s.joined=!!r.peerJoined;s.peerActivity=Date.now()-Math.max(0,r.serverTime-r.peerSeen);
          if(r.peerSeq>s.peerSeq){s.peerSeq=r.peerSeq;consume(s,r.peerData);}
          if(s!==session) return;
@@ -253,11 +399,30 @@ index 7f800fb..99601cb 100644
          message='连接不稳定，正在重连…'; if(!s.match)describe();else connection(message);
        }
        await delay(Math.max(12,(s.match?playPoll:lobbyPoll)-(Date.now()-began)));
-@@ -251,6 +263,16 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     }
+   }
+   function localIntent(input) {
+-    const s=session;if(!s)return;
++    const s=session;if(!s?.match)return;
+     s.guestInput=validPeerInput(input);
+     if(edgeKeys.some(k=>input[k]===true)) {
+       s.edges.push({id:++s.edgeSeq,...Object.fromEntries(edgeKeys.map(k=>[k,input[k]===true]))});
+@@ -232,7 +270,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     }
+   }
+   function peerIntent() {
+-    const s=session;if(!s||Date.now()-s.lastGood>1400||Date.now()-(s.peerActivity||0)>1400) return idle();
++    const s=session;if(!s?.match||Date.now()-s.lastGood>1400||Date.now()-(s.peerActivity||0)>1400) return idle();
+     const edge=s.remoteEdges.shift();
+     if(edge)s.ack=edge.id;
+     return {...s.remoteInput,...edge};
+@@ -250,7 +288,17 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     const body=final?JSON.stringify({seq:++s.seq,data:payload(s)}):'{}';
      void fetch(new URL(path,origin),{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body,keepalive:true,credentials:'omit'}).catch(()=>{});
    }
-   return {connect,discard,select,selectScene,ready,start,localIntent,peerIntent,track,beforeUnload,
+-  return {connect,discard,select,selectScene,ready,start,localIntent,peerIntent,track,beforeUnload,
 -    get role(){return session?.role;},get loaded(){return !!session?.loaded && !!session?.peer?.loaded && session.match?.id===session.peer?.match?.id;},
++  return {connect,discard,select,selectScene,ready,start,requestRematch,localIntent,peerIntent,track,beforeUnload,
 +    get role(){return session?.role;},
 +    get loaded(){
 +      const s=session;
@@ -323,10 +488,36 @@ index 33936c5..83ad6a4 100644
    box.append(versus,el('h2',null,'选择斗士'),list);
    if(yours.id==='sacred')box.append(window.SacredWardrobe.picker('p1',()=>call('onRoomSelect',yours.id),{disabled:!host && state.ready}));
 diff --git a/ui.mjs b/ui.mjs
-index 3be9626..a1a7399 100644
+index 3be9626..7808629 100644
 --- a/ui.mjs
 +++ b/ui.mjs
-@@ -198,6 +198,7 @@ export function createUI(root, callbacks) {
+@@ -167,7 +167,24 @@ export function createUI(root, callbacks) {
+         modeCard('target',copy.training,copy.trainingDescription,()=>openSelect('training')))));
+   }
+   function openOnline(code='') {roomHint=code;go('online');}
+-  function updateOnline(state) {roomState=state;if(screen==='online')paintOnline();}
++  function updateOnline(state) {
++    roomState=state;
++    if(screen==='online')paintOnline();
++    else if(screen==='result' && currentBattle?.onlineRole)updateRematch();
++  }
++  function updateRematch() {
++    const again=main.querySelector('[data-rematch]');
++    if(!again)return;
++    const state=roomState;
++    const active=state?.role && state.matchId===currentBattle.id;
++    const both=state?.rematchRequested && state?.peerRequested;
++    again.disabled=!active || state.rematchRequested;
++    again.textContent=active && state.peerRequested && !state.rematchRequested?'接受再战':'再战一局';
++    const hint=main.querySelector('[data-rematch-hint]');
++    const status=!state?.role ? (state?.message || '房间已结束。') : !active || both ? '正在进入下一局…'
++      : state.rematchRequested ? '已同意，等待对方。' : state.peerRequested ? '对方想再战一局。' : '双方同意后在本房间再战。';
++    if(hint.textContent!==status)hint.textContent=status;
++  }
+   function paintOnline() {
+     if(!roomState)return;
+     const previous=main.querySelector('#duel-code')?.value;
+@@ -198,6 +215,7 @@ export function createUI(root, callbacks) {
      const c=config.characters[selected], level=profile.levels[c.id] || 0;
      const cost=config.economy.levelCosts[level-1], maximum=config.economy.levelCosts.length+1;
      const baseMult=level ? 1+(level-1)*config.economy.growthRate : 1;
@@ -334,7 +525,7 @@ index 3be9626..a1a7399 100644
      const list=node('ul','skill-list',
        node('li',null,node('small',null,'普攻'),node('b',null,c.basic.map(id=>config.skills[id].name).join(' → '))),
        skillRow('技能一',config.skills[c.s1]),skillRow('技能二',config.skills[c.s2]),skillRow('奥义',config.skills[c.ult]),skillRow('被动',config.passives[c.passive]));
-@@ -208,8 +209,14 @@ export function createUI(root, callbacks) {
+@@ -208,8 +226,14 @@ export function createUI(root, callbacks) {
      upgrade.disabled=!level || level>=maximum || profile.points<cost || busy;
      const pick=button('primary',['设为出战角色',icon('tick')],async()=>{
        if(busy)return; busy=true;pick.disabled=true;
@@ -351,7 +542,7 @@ index 3be9626..a1a7399 100644
      });
      pick.disabled=!level || busy;
      const sourceName=characterOrigin==='stages'?'返回关卡':characterOrigin==='result'?'返回结算':'返回大厅';
-@@ -219,7 +226,7 @@ export function createUI(root, callbacks) {
+@@ -219,7 +243,7 @@ export function createUI(root, callbacks) {
          node('article','panel',node('div','row-between',node('h2',null,c.name),tag(level?'Lv. '+level:'待解锁')),
            node('div','pills',tag(c.role),tag('生命 '+Math.round(c.hp*baseMult)),tag('攻击 '+Math.round(c.attack*baseMult))),
            c.metadata?.sourceName?muted('沿用「'+c.metadata.sourceName+'」模块技能，本版采用独立测试外形。'):null,
@@ -360,7 +551,7 @@ index 3be9626..a1a7399 100644
            node('div','actions',pick,upgrade,button('quiet','查看角色档案',e=>showFighterArchive(c.id,e.currentTarget,characterOrigin))))));
    }
    function paintStages() {
-@@ -232,6 +239,8 @@ export function createUI(root, callbacks) {
+@@ -232,6 +256,8 @@ export function createUI(root, callbacks) {
        const card=button('stage-card',[node('span','stage-no','ST '+String(i+1).padStart(2,'0')),node('h2',null,stage.name),muted(stage.description),
          node('small',null,stage.waves.length+' 波 · '+(cleared?'已通关':unlocked?'可挑战':'通过上一关解锁')),
          node('span','reward',(cleared?'复刷 +'+stage.repeatReward:'首通 +'+stage.firstReward)+' 练习点'),
@@ -369,7 +560,22 @@ index 3be9626..a1a7399 100644
          !unlocked?icon('lock'):null],()=>{stageId=stage.id;paint();});
        card.setAttribute('aria-pressed',String(stage.id===s.id)); card.disabled=!unlocked;
        return card;
-@@ -437,7 +446,8 @@ export function createUI(root, callbacks) {
+@@ -337,9 +363,12 @@ export function createUI(root, callbacks) {
+     const name=node('b'),hp=node('small'),hpFill=node('i','hp-current'),trail=node('i','hp-trail');
+     const energyFill=node('i'),status=node('span'),energy=node('span'),meter=node('div','track health',trail,hpFill);
+     meter.setAttribute('role','meter'); meter.setAttribute('aria-valuemin','0');
+-    return {name,hp,hpFill,energyFill,status,energy,meter,trail,hitFrame:null,
++    const ultimateCue=node('span','ultimate-cue');
++    ultimateCue.setAttribute('role','status');
++    ultimateCue.setAttribute('aria-atomic','true');
++    return {name,hp,hpFill,energyFill,status,energy,meter,trail,ultimateCue,hitFrame:null,
+       el:node('div','vitals'+(right?' right':''),node('div','hud-name',name,hp),meter,
+-        node('div','track energy',energyFill),node('div','hud-meta',status,energy))};
++        node('div','track energy',energyFill),node('div','hud-meta',status,ultimateCue,energy))};
+   }
+   function actionStrip(actor,slot) {
+     const data=Object.create(null),keys=settings().bindings[slot];
+@@ -437,7 +466,8 @@ export function createUI(root, callbacks) {
        let label=k==='basic'?'普攻':k==='defend'?(actor.state==='HIT'?'脱身':'闪身'):skill?.name || labels[k];
        const low=k==='ult'&&actor.energy<(skill?.cost ?? config.rules.energyMax);
        write(item.key,keyName(keys[k]));write(item.text,label);
@@ -379,7 +585,24 @@ index 3be9626..a1a7399 100644
        const ready=String(!cd&&!low);
        if(item.cell.dataset.ready!==ready) item.cell.dataset.ready=ready;
      }
-@@ -526,10 +536,16 @@ export function createUI(root, callbacks) {
+@@ -456,7 +486,15 @@ export function createUI(root, callbacks) {
+     write(hud.clockLabel,timed?'剩余时间':wave?'波次':'训练');
+     for(const strip of hud.strips) {
+       const actor=battle.actors.find(a=>a.id===strip.actorId);
+-      if(actor)updateStrip(strip,actor,battle);
++      if(actor) {
++        updateStrip(strip,actor,battle);
++        // Each local strip has its own binding slot, including the guest using P1 keys for the P2 actor.
++        const vital=actor.team===1?hud.left:hud.right;
++        const eventFrame=actor.ultimateReadyFrame;
++        const show=Number.isInteger(eventFrame) && !battle.result && battle.frame-eventFrame < hz*2.2;
++        const label=show?'奥义就绪 · '+strip.data.ult.key.textContent:'';
++        if (vital.ultimateCue.textContent!==label) write(vital.ultimateCue,label);
++      }
+     }
+     let hint='';
+     if(wave?.warnings?.length)hint='下一波即将入场，留意地面标记。';
+@@ -526,21 +564,31 @@ export function createUI(root, callbacks) {
        if(receipt.unlockedCharacter)lines.append(statLine('新伙伴',config.characters[receipt.unlockedCharacter].name));
        if(receipt.first && receipt.nextStage)lines.append(statLine('新关卡',config.stages[receipt.nextStage].name));
      }
@@ -398,12 +621,19 @@ index 3be9626..a1a7399 100644
      }
      // PVE waves can contain several enemies. Show the player's outcome and
      // the last opponent without delaying settlement or advancing combat.
-@@ -538,7 +554,7 @@ export function createUI(root, callbacks) {
+     const actors = [b.actors.find(a => a.team === 1), b.actors.findLast(a => a.team === 2)];
+     const poses = actors.filter(Boolean).map(actor => resultPose(actor,b.result.winner)).filter(Boolean);
      const saveRetry=receipt?.notice?button('primary','重试保存',()=>call('onRetrySave')):null;
++    const rematch=b.onlineRole?button('primary','再战一局',()=>call('onRoomRematch',b.id)):null;
++    const rematchHint=b.onlineRole?node('p','muted'):null;
++    if(rematch){rematch.dataset.rematch='';rematchHint.dataset.rematchHint='';rematchHint.setAttribute('role','status');}
      main.replaceChildren(node('section','result-panel',node('span','kicker','MATCH RESULT'),node('h1',null,titleText),
        poses.length ? node('div','outcome-poses',...poses) : null,lines,
 -      node('div','actions',saveRetry,next,b.onlineRole?null:button(next||saveRetry?'minor':'primary','再来一局',()=>call('onRetry')),
-+      node('div','actions',saveRetry,recruitNext,next,b.onlineRole?null:button(next||saveRetry?'minor':'primary','再来一局',()=>call('onRetry')),
++      rematchHint,node('div','actions',saveRetry,recruitNext,next,rematch||button(next||saveRetry?'minor':'primary','再来一局',()=>call('onRetry')),
          stage?button('minor','角色养成',()=>openCharacters('result')):null,
          stage?button('quiet','返回关卡',()=>go('stages')):null,button('quiet','返回大厅',()=>call('onExit')))));
++    if(rematch)updateRematch();
    }
+   function showResult(battle,newReceipt) {
+     currentBattle=battle;receipt=newReceipt;screen='result';hud=null;busy=false;releaseOverlay();reflect();paintResult();

@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 import pack
 
 HERE = Path(__file__).resolve().parent
-CHANGED_MODULES = ('main.mjs', 'online-room.mjs', 'progress.mjs', 'room-lobby.mjs', 'ui.mjs')
+CHANGED_MODULES = ('combat.mjs', 'main.mjs', 'online-room.mjs', 'progress.mjs', 'room-lobby.mjs', 'ui.mjs')
 
 
 def prepare(base, directory):
@@ -35,6 +35,7 @@ def prepare(base, directory):
                     str(HERE/'patches'/'phase2.patch')], cwd=directory, check=True)
     shutil.rmtree(directory/'.git')
     shutil.copyfile(HERE/'modules'/'playtest-log.mjs', directory/'playtest-log.mjs')
+    shutil.copytree(HERE/'front', directory/'front')
 
 
 def main():

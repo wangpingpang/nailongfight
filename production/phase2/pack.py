@@ -15,7 +15,7 @@ import tempfile
 BASE_SHA256 = 'e3baced22fab7fa90989c507c212ee5f56da2986056444df3e154febc3957d16'
 HASH_MARK = 'BUILDHASH'
 ID_LENGTH = 12
-DEFAULT_RELEASE = '0.2.0-rc.1'
+DEFAULT_RELEASE = '0.2.0-rc.2'
 RELEASE_PATTERN = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?'
 MODULE_START = '<script type="module">import "game/main.mjs";</script>'
 IMPORT_MAP = '<script type="importmap">'

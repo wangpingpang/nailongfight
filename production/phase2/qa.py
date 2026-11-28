@@ -35,9 +35,10 @@ def check(html_file):
         (root/'package.json').write_text('{"name":"game","type":"module","exports":{"./*":"./*"}}', encoding='utf-8')
         env = {**os.environ, 'GAME_MODULES': tmp, 'T07_MODULES': tmp, 'GAME_CONFIG': str(cfg_file)}
         subprocess.run(['node','--test',str(TESTS/'campaign-phase2.test.mjs'),
-                        str(TESTS/'feel.test.mjs')], check=True, env=env)
+                        str(TESTS/'feel.test.mjs'), str(TESTS/'input-buffer.test.mjs')], check=True, env=env)
     subprocess.run([sys.executable, str(TESTS/'check_audio.py'), str(html_file)], check=True)
     subprocess.run(['node', str(TESTS/'room-regression.mjs'), str(html_file)], check=True)
+    subprocess.run(['node', str(TESTS/'rematch.mjs'), str(html_file)], check=True)
 
 
 if __name__ == '__main__':
