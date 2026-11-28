@@ -1,0 +1,6 @@
+*.py text eol=lf
+*.mjs text eol=lf
+# A context-only blank line in a unified diff consists of one literal space.
+patches/*.patch text eol=lf whitespace=-blank-at-eol,blank-at-eof,space-before-tab
+*.md text eol=lf
+*.ogg binary

@@ -1,0 +1,409 @@
+diff --git a/inline-game-config.json b/inline-game-config.json
+index e219d76..b66295c 100644
+--- a/inline-game-config.json
++++ b/inline-game-config.json
+@@ -1489,7 +1489,7 @@
+       ],
+       "firstReward": 50,
+       "repeatReward": 20,
+-      "unlockCharacter": null,
++      "unlockCharacter": "laughing",
+       "unlockStage": "stage_02"
+     },
+     "stage_02": {
+@@ -1626,7 +1626,6 @@
+     "growthRate": 0.04,
+     "initialCharacters": [
+       "melancholy",
+-      "laughing",
+       "sacred",
+       "courier",
+       "nailong",
+diff --git a/main.mjs b/main.mjs
+index ffd0043..bdb9c3b 100644
+--- a/main.mjs
++++ b/main.mjs
+@@ -10,7 +10,10 @@ import {createImpactAudio} from 'game/impact-audio.mjs';
+ import {replayTrainingLine} from 'game/scene-performance.mjs';
+ import {impactHoldFrames} from 'game/impact-timing.mjs';
+ 
++import {createPlaytestLog} from 'game/playtest-log.mjs';
++
+ const root = document.getElementById('app');
++const playtestLog = createPlaytestLog(root);
+ let config, store, profile, input, clock, battle, choice;
+ let phase = 'menu';
+ let generation = 0;
+@@ -40,16 +43,25 @@ const ui = createUI(root, {
+     applyProfile(await store.updateSettings(next));
+   },
+   onSelectCharacter: async id => {
+-    if (config.roster.includes(id) && profile.levels[id]) applyProfile(await store.updateSettings({selectedCharacter:id}));
++    if (!config.roster.includes(id) || !profile.levels[id]) return false;
++    const saved = applyProfile(await store.updateSettings({selectedCharacter:id}));
++    return saved.changed;
+   },
+   onPause: pause,
+   onResume: resume,
+   onExit: exitMatch,
+   onRetry: () => startMatch(choice),
+   onRetrySave: () => phase === 'result' && settle(),
+-  onNext: () => {
++  onNext: async recruit => {
++    if (phase !== 'result' || choice.mode !== 'pve') return;
+     const next = config.stages[choice.stageId]?.unlockStage;
+-    if (next) return startMatch({...choice, stageId:next});
++    if (!next) return;
++    if (recruit) {
++      const finished = battle;
++      const saved = applyProfile(await store.updateSettings({selectedCharacter:recruit}));
++      if (!saved.changed || phase !== 'result' || ui.screen !== 'result' || battle !== finished) return;
++    }
++    return startMatch({...choice, stageId:next, characterId:profile.settings.selectedCharacter ?? choice.characterId});
+   }
+ });
+ 
+@@ -126,6 +138,7 @@ async function startMatch(request) {
+     choice = {...request, sceneId:scene.id};
+     controllers = new Map();
+     if (mode === 'pve') startStage(battle, stageId);
++    playtestLog.start(battle);
+     clock = createClock(config.rules.tickRate, tick);
+     phase = 'playing';
+     input.setActive(true);
+@@ -174,6 +187,7 @@ function tick() {
+     }
+   }
+   stepBattle(battle, intents);
++  playtestLog.tick(battle, intents);
+   if(battle.onlineRole==='host')online.track(battle);
+   recordBattleFeedback(battle);
+   if (battle.mode === 'pve') tickStage(battle);
+@@ -208,9 +222,12 @@ async function settle() {
+   if (announce && !document.hidden && document.hasFocus?.() !== false) audio.victory(finished);
+   phase = 'result';
+   ui.showResult(finished, receipt);
++  playtestLog.finish(finished, finished.result?.reason);
++  playtestLog.result();
+ }
+ 
+ function pause() {
++  playtestLog.paint(0, false);
+   if(online?.role) {
+     input?.clear();
+     if(online.role==='guest') online.localIntent({});
+@@ -244,6 +261,7 @@ function resume() {
+ }
+ 
+ function exitMatch() {
++  playtestLog.finish(battle, "left");
+   const url=new URL(location.href);
+   if(url.protocol!=='file:' && (url.searchParams.has('room')||url.searchParams.has('mode'))) {
+     url.searchParams.delete('room');url.searchParams.delete('mode');
+@@ -298,6 +316,7 @@ function receivePeerFrame(snap) {
+   animatePeerPosition();
+ }
+ function redraw(now) {
++  playtestLog.paint(now, phase === "playing" && !document.hidden && document.hasFocus?.() !== false);
+   if (phase === 'countdown') {
+     const left = Math.ceil((resumeAt - now) / 1000);
+     if (left > 0) ui.showCountdown(left);
+@@ -321,7 +340,7 @@ function redraw(now) {
+   requestAnimationFrame(redraw);
+ }
+ 
+-window.addEventListener('pagehide',()=>online?.beforeUnload());
++window.addEventListener('pagehide',()=>{playtestLog.finish(battle, 'pagehide');online?.beforeUnload();});
+ window.addEventListener('blur', pause);
+ document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+ window.addEventListener('keydown', e => {
+@@ -343,12 +362,16 @@ try {
+     config:()=>config,view:state=>ui.updateOnline(state),begin:startMatch,receive:receivePeerFrame,
+     connection:text=>{if(battle?.onlineRole)battle.connectionHint=text;},
+     end:reason=>{
+-      if(phase==='result')return;
++      if(battle?.onlineRole && battle.result) {
++        if(phase==='playing')void settle();
++        return;
++      }
+       exitMatch();ui.showError(reason);
+     }
+   });
+   applyProfile(store.read());
+   ui.home();
++  playtestLog.install();
+   const query=new URL(location.href).searchParams;
+   if(query.get('room'))openRoom(query.get('room'));
+   else if(query.get('mode')==='online')openRoom();
+diff --git a/online-room.mjs b/online-room.mjs
+index 7f800fb..99601cb 100644
+--- a/online-room.mjs
++++ b/online-room.mjs
+@@ -2,7 +2,7 @@ const edgeKeys = ['basic','s1','s2','defend','ult'];
+ const idle = () => ({x:0,y:0,holdS1:false});
+ const lobbyPoll = 650;
+ const playPoll = 90;
+-const edition = 't07-original-1';
++const syncPauseMs = 2000;
+ export const roomCode = text => String(text || '').trim().toUpperCase();
+ export const validRoomCode = code => /^[A-Z0-9]{8}$/.test(code);
+ 
+@@ -61,14 +61,14 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     const s=session;
+     const peer=s?.peer;
+     const invite=new URL(location.href);
+-    const canShareURL=invite.protocol==='https:' || (invite.protocol==='http:' &&
+-      !['localhost','127.0.0.1','[::1]'].includes(invite.hostname));
++    const localAddress=/^(?:localhost|.*\.localhost|127\.[\d.]+|0\.0\.0\.0|\[::1\])$/i.test(invite.hostname);
++    const canShareURL=['http:','https:'].includes(invite.protocol) && !localAddress;
+     invite.search='';
+     if(!/^#t=[A-Za-z0-9_-]{43}$/.test(invite.hash))invite.hash='';
+     if(s) invite.searchParams.set('room',s.code);
+     const state={role:s?.role||null,code:s?.code||'',inviteUrl:s && canShareURL?invite.href:'',
+       fighter:selected||game().roster[0],scene:(s?.role==='guest' && game().scenes[peer?.scene]?peer.scene:scene)||game().defaultScene,peerFighter:peer?.fighter||null,
+-      peerOutfit:wardrobe.forFighter(peer?.fighter,peer?.outfit),peerReady:!!peer?.ready,peerJoined:!!s?.joined,ready:!!s?.ready,busy:pending,message};
++      peerOutfit:wardrobe.forFighter(peer?.fighter,peer?.outfit),peerBuild:peer?.edition || '',peerReady:!!peer?.ready,peerJoined:!!s?.joined,ready:!!s?.ready,busy:pending,message};
+     const key=JSON.stringify(state);
+     if(key!==uiKey) {uiKey=key;view(state);}
+     return state;
+@@ -85,19 +85,31 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+       return data;
+     } finally {clearTimeout(timer);}
+   }
+-  const leaveSeat=s=>request('/'+s.code+'/leave',{},s.token,2000).catch(()=>{});
++  async function leaveSeat(s) {
++    const path='/'+s.code+'/leave';
++    try { await request(path,{},s.token); }
++    catch (error) {
++      if (!error.status) await request(path,{},s.token).catch(()=>{});
++    }
++  }
+   async function closeFinishedSeat(s) {
+     // Give the other browser time to receive KO even if the host immediately
+     // returns to the menu. Closing the relay deliberately clears its contents.
+-    const until=Date.now()+4000;
++    const until=Date.now()+18000;
+     do {
+       try {
+-        const reply=await request('/'+s.code+'/sync',{seq:++s.seq,data:payload(s)},s.token,1600);
+-        if(reply.closed || reply.peerData?.finished===s.match.id)break;
+-      } catch { return; }
++        const reply=await request('/'+s.code+'/sync',{seq:++s.seq,data:payload(s)},s.token);
++        if(reply.closed)return;
++        if(reply.peerData?.finished===s.match.id) {
++          void leaveSeat(s);
++          return;
++        }
++      } catch (error) {
++        if ([401,404,410].includes(error.status)) return;
++      }
+       await delay(180);
+     } while(Date.now()<until);
+-    void leaveSeat(s);
++    // An unacknowledged final snapshot can still be retrieved until relay expiry.
+   }
+   function discard() {
+     generation++;
+@@ -135,7 +147,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+         catch(e) {if(attempt||e.status||serial!==generation)throw e;}
+       }
+       if(!validRoomCode(data.room)||!['guest','host'].includes(data.role)||!data.token)throw Error('房间服务响应无效');
+-      const s={code:data.room,role:data.role,token:data.token,seq:0,peerSeq:0,lastGood:Date.now(),peer:null,joined:false,
++      const s={code:data.room,role:data.role,token:data.token,build:game().version,seq:0,peerSeq:0,lastGood:Date.now(),peer:null,joined:false,
+         ready:false,match:null,loaded:false,finished:'',finalAck:false,guestInput:idle(),remoteInput:idle(),edges:[],remoteEdges:[],
+         edgeSeq:0,receivedEdge:0,ack:0,trail:[],track:null};
+       if(serial!==generation){void leaveSeat(s);return;}
+@@ -170,7 +182,7 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     void launch(s,{id:crypto.randomUUID(),p1:selected,p2:s.peer.fighter,scene,outfits:{p1:currentOutfit(selected),p2:wardrobe.forFighter(s.peer.fighter,s.peer.outfit)}});
+   }
+   function payload(s) {
+-    const data={v:1,edition,fighter:s.match?(s.role==='guest'?s.match.p2:s.match.p1):selected,scene:s.match?.scene||scene,ready:s.ready,match:s.match,loaded:s.loaded,finished:s.finished};
++    const data={v:1,edition:s.build,fighter:s.match?(s.role==='guest'?s.match.p2:s.match.p1):selected,scene:s.match?.scene||scene,ready:s.ready,match:s.match,loaded:s.loaded,finished:s.finished};
+     data.outfit=s.match ? s.match.outfits[s.role==='guest'?'p2':'p1'] : currentOutfit(selected);
+     if(!s.match)return data;
+     if(s.role==='host' && s.track) data.snapshot=snapshotOf(s.track,s.trail,s.ack);
+@@ -179,8 +191,8 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+   }
+   function consume(s,peer) {
+     if(!peer) return;
+-    if(peer.v!==1 || peer.edition!==edition) {
+-      stop(s,'双方的试玩版本不同，请用同一份 T07 原版联机版重新建房。');
++    if(peer.v!==1 || peer.edition!==s.build) {
++      stop(s,'构建号不同。本机 '+s.build+'，对方 '+(peer.edition || '未知')+'。请两人打开同一份试玩文件或同一版本链接，再创建新房间。');
+       return;
+     }
+     if(!game().roster.includes(peer.fighter)) return;
+@@ -209,15 +221,15 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+         s.lastGood=Date.now();s.joined=!!r.peerJoined;s.peerActivity=Date.now()-Math.max(0,r.serverTime-r.peerSeen);
+         if(r.peerSeq>s.peerSeq){s.peerSeq=r.peerSeq;consume(s,r.peerData);}
+         if(s!==session) return;
+-        if(r.closed){stop(s,'对方已离开房间');return;}
+-        if(r.peerSeen>0 && r.serverTime-r.peerSeen>18000){stop(s,'对方连接已中断');return;}
++        if(r.closed){stop(s,s.match?'对方已离开房间。需要再战时请创建新房间。':'房间已关闭。请先核对两端构建号，再创建新房间。');return;}
++        if(r.peerSeen>0 && r.serverTime-r.peerSeen>18000){stop(s,'对方连接已中断。请返回大厅创建新房间。');return;}
+         if(!s.joined && s.role==='host') message='等待另一位玩家加入';
+         else message=s.match?'':s.role==='host'?(s.peer?.ready?'对方已准备，可以开战':'等待对方选角并准备'):'选好角色后点击准备';
+         if(!s.match)describe();
+-        else connection(!s.loaded||!s.peer?.loaded?'正在等待双方进入擂台…':r.peerSeen>0 && r.serverTime-r.peerSeen>2000?'对方连接不稳定，等待同步…':'');
++        else connection(!s.loaded||!s.peer?.loaded?'正在等待双方进入擂台…':r.peerSeen>0 && r.serverTime-r.peerSeen>syncPauseMs?'对方连接不稳定，等待同步…':'');
+       } catch(e) {
+         if(s!==session)return;
+-        if(e.status===401||e.status===404||e.status===410||Date.now()-s.lastGood>18000) {stop(s,'房间已断开，请重新加入');return;}
++        if(e.status===401||e.status===404||e.status===410||Date.now()-s.lastGood>18000) {stop(s,'房间已断开。请返回大厅创建新房间。');return;}
+         message='连接不稳定，正在重连…'; if(!s.match)describe();else connection(message);
+       }
+       await delay(Math.max(12,(s.match?playPoll:lobbyPoll)-(Date.now()-began)));
+@@ -251,6 +263,16 @@ export function createOnlineRoom({origin,config,view,begin,receive,end,connectio
+     void fetch(new URL(path,origin),{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body,keepalive:true,credentials:'omit'}).catch(()=>{});
+   }
+   return {connect,discard,select,selectScene,ready,start,localIntent,peerIntent,track,beforeUnload,
+-    get role(){return session?.role;},get loaded(){return !!session?.loaded && !!session?.peer?.loaded && session.match?.id===session.peer?.match?.id;},
++    get role(){return session?.role;},
++    get loaded(){
++      const s=session;
++      if(!s?.loaded || !s.peer?.loaded || s.match?.id!==s.peer.match?.id)return false;
++      const now=Date.now();
++      if(now-s.lastGood>syncPauseMs || now-s.peerActivity>syncPauseMs) {
++        connection('连接不稳定，对局已暂停，正在等待同步…');
++        return false;
++      }
++      return true;
++    },
+     get state(){return describe();},resetView(){uiKey='';message='';return describe();}};
+ }
+diff --git a/progress.mjs b/progress.mjs
+index e9d24e8..d1c6cf4 100644
+--- a/progress.mjs
++++ b/progress.mjs
+@@ -112,7 +112,15 @@ function decode(raw, config) {
+     if (!decodedProfileMatches(p,config)) return null
+     const legacy = p.schema_version === 1
+     const unavailableSelection = p.settings.selectedCharacter && !config.roster.includes(p.settings.selectedCharacter)
+-    if (!legacy && !unavailableSelection && initialCharacters(config).every(id => Object.hasOwn(p.levels,id))) return {profile:p,notice}
++    // Keep first-clear rewards reachable when an older profile already cleared
++    // the stage before this reward was configured. Never replay its currency.
++    const earned = p.clearedStages.map(id => config.stages[id].unlockCharacter).filter(Boolean)
++    const missingLevels = [...initialCharacters(config), ...earned].filter(id => !Object.hasOwn(p.levels,id))
++    if (!legacy && !unavailableSelection && !missingLevels.length) return {profile:p,notice}
++    if (earned.some(id => !Object.hasOwn(p.levels,id))) {
++      const names = [...new Set(earned.filter(id => !Object.hasOwn(p.levels,id)))].map(id => config.characters[id].name)
++      notice += '已补发历史首通角色：' + names.join('、') + '。'
++    }
+     // Project old saves on read. The next successful transaction persists the
+     // additions under the same origin-wide lock as rewards and upgrades.
+     if (legacy && p.settings.selectedCharacter) {
+@@ -123,7 +131,7 @@ function decode(raw, config) {
+       notice += '原出战角色暂不可用，已切换到初始角色；原等级与进度仍保留。'
+     }
+     return {profile:{...p, schema_version:2, config_version:config.version,
+-      levels:{...initialProfile(config).levels,...p.levels}},notice}
++      levels:{...p.levels,...Object.fromEntries(missingLevels.map(id => [id,1]))}},notice}
+   } catch { return null }
+ }
+ 
+diff --git a/room-lobby.mjs b/room-lobby.mjs
+index 33936c5..83ad6a4 100644
+--- a/room-lobby.mjs
++++ b/room-lobby.mjs
+@@ -9,6 +9,7 @@ function btn(label,cls,action) {
+ }
+ export function roomPanel(config,state,codeHint,call) {
+   const box=el('section','panel room-panel');
++  box.append(el('p','muted','本机构建号 '+config.version+(state.peerBuild?'　·　对方 '+state.peerBuild:'')));
+   const status=el('p','room-status',state.message || '两台电脑分别打开游戏，各自使用本机玩家 1 的按键。');
+   status.setAttribute('role','status');
+   if(!state.role) {
+@@ -42,7 +43,7 @@ export function roomPanel(config,state,codeHint,call) {
+     choice.setAttribute('aria-pressed',String(id===state.fighter));list.append(choice);
+   }
+   box.append(header,url);
+-  if(!hasLink)box.append(el('p','muted','请好友在自己的电脑打开同一份 T07 原版联机文件，进入「在线双人」后输入房间码。'));
++  if(!hasLink)box.append(el('p','muted','请好友打开与本机构建号相同的试玩文件，在「在线双人」输入房间码。'));
+   if(peer?.id==='sacred' && state.peerOutfit==='advent')versus.textContent+='（圣临法衣）';
+   box.append(versus,el('h2',null,'选择斗士'),list);
+   if(yours.id==='sacred')box.append(window.SacredWardrobe.picker('p1',()=>call('onRoomSelect',yours.id),{disabled:!host && state.ready}));
+diff --git a/ui.mjs b/ui.mjs
+index 3be9626..a1a7399 100644
+--- a/ui.mjs
++++ b/ui.mjs
+@@ -198,6 +198,7 @@ export function createUI(root, callbacks) {
+     const c=config.characters[selected], level=profile.levels[c.id] || 0;
+     const cost=config.economy.levelCosts[level-1], maximum=config.economy.levelCosts.length+1;
+     const baseMult=level ? 1+(level-1)*config.economy.growthRate : 1;
++    const unlockStage=Object.values(config.stages).find(stage=>stage.unlockCharacter===c.id);
+     const list=node('ul','skill-list',
+       node('li',null,node('small',null,'普攻'),node('b',null,c.basic.map(id=>config.skills[id].name).join(' → '))),
+       skillRow('技能一',config.skills[c.s1]),skillRow('技能二',config.skills[c.s2]),skillRow('奥义',config.skills[c.ult]),skillRow('被动',config.passives[c.passive]));
+@@ -208,8 +209,14 @@ export function createUI(root, callbacks) {
+     upgrade.disabled=!level || level>=maximum || profile.points<cost || busy;
+     const pick=button('primary',['设为出战角色',icon('tick')],async()=>{
+       if(busy)return; busy=true;pick.disabled=true;
+-      try{await call('onSelectCharacter',c.id); go(characterOrigin);}
+-      catch(e){displayNotice(e.message);busy=false;pick.disabled=false;}
++      try {
++        if (await call('onSelectCharacter',c.id)) go(characterOrigin);
++      } catch(e) {
++        displayNotice(e.message);
++      } finally {
++        busy=false;
++        if(screen==='characters')paintCharacters();
++      }
+     });
+     pick.disabled=!level || busy;
+     const sourceName=characterOrigin==='stages'?'返回关卡':characterOrigin==='result'?'返回结算':'返回大厅';
+@@ -219,7 +226,7 @@ export function createUI(root, callbacks) {
+         node('article','panel',node('div','row-between',node('h2',null,c.name),tag(level?'Lv. '+level:'待解锁')),
+           node('div','pills',tag(c.role),tag('生命 '+Math.round(c.hp*baseMult)),tag('攻击 '+Math.round(c.attack*baseMult))),
+           c.metadata?.sourceName?muted('沿用「'+c.metadata.sourceName+'」模块技能，本版采用独立测试外形。'):null,
+-          muted(c.description),muted(c.playstyle),backgrounds[c.id]?muted(backgrounds[c.id]):null,list,level?null:muted('首次通过「'+Object.values(config.stages).find(s=>s.unlockCharacter===c.id)?.name+'」解锁。'),
++          muted(c.description),muted(c.playstyle),backgrounds[c.id]?muted(backgrounds[c.id]):null,list,level?null:muted(unlockStage?'首次通过「'+unlockStage.name+'」解锁。':'暂未开放闯关获取。'),
+           node('div','actions',pick,upgrade,button('quiet','查看角色档案',e=>showFighterArchive(c.id,e.currentTarget,characterOrigin))))));
+   }
+   function paintStages() {
+@@ -232,6 +239,8 @@ export function createUI(root, callbacks) {
+       const card=button('stage-card',[node('span','stage-no','ST '+String(i+1).padStart(2,'0')),node('h2',null,stage.name),muted(stage.description),
+         node('small',null,stage.waves.length+' 波 · '+(cleared?'已通关':unlocked?'可挑战':'通过上一关解锁')),
+         node('span','reward',(cleared?'复刷 +'+stage.repeatReward:'首通 +'+stage.firstReward)+' 练习点'),
++        stage.unlockCharacter && !profile.levels[stage.unlockCharacter]
++          ? node('span','reward','首通伙伴 · '+config.characters[stage.unlockCharacter].name) : null,
+         !unlocked?icon('lock'):null],()=>{stageId=stage.id;paint();});
+       card.setAttribute('aria-pressed',String(stage.id===s.id)); card.disabled=!unlocked;
+       return card;
+@@ -437,7 +446,8 @@ export function createUI(root, callbacks) {
+       let label=k==='basic'?'普攻':k==='defend'?(actor.state==='HIT'?'脱身':'闪身'):skill?.name || labels[k];
+       const low=k==='ult'&&actor.energy<(skill?.cost ?? config.rules.energyMax);
+       write(item.key,keyName(keys[k]));write(item.text,label);
+-      write(item.hint,cd>0?seconds(cd,b.config.rules.tickRate)+'s':low?'能量不足':'');
++      const ultHint = k === 'ult' ? (actor.state === 'IDLE' || actor.state === 'MOVE' ? '可释放' : '能量已满') : '';
++      write(item.hint,cd>0?seconds(cd,b.config.rules.tickRate)+'s':low?'能量不足':actor.hp>0?ultHint:'');
+       const ready=String(!cd&&!low);
+       if(item.cell.dataset.ready!==ready) item.cell.dataset.ready=ready;
+     }
+@@ -526,10 +536,16 @@ export function createUI(root, callbacks) {
+       if(receipt.unlockedCharacter)lines.append(statLine('新伙伴',config.characters[receipt.unlockedCharacter].name));
+       if(receipt.first && receipt.nextStage)lines.append(statLine('新关卡',config.stages[receipt.nextStage].name));
+     }
+-    let next=null;
++    let next=null, recruitNext=null;
+     if(stage && win && !receipt?.notice){
+       const nextStage=stage.unlockStage;
+-      if(nextStage && profile.unlockedStages.includes(nextStage))next=button('primary',['下一关',icon('arrow')],()=>call('onNext'));
++      if(nextStage && profile.unlockedStages.includes(nextStage)) {
++        const recruit=receipt?.unlockedCharacter;
++        if(recruit && config.roster.includes(recruit) && profile.levels[recruit]) {
++          recruitNext=button('primary','用'+config.characters[recruit].name+'挑战下一关',()=>call('onNext',recruit));
++        }
++        next=button(recruitNext?'minor':'primary',['下一关',icon('arrow')],()=>call('onNext'));
++      }
+     }
+     // PVE waves can contain several enemies. Show the player's outcome and
+     // the last opponent without delaying settlement or advancing combat.
+@@ -538,7 +554,7 @@ export function createUI(root, callbacks) {
+     const saveRetry=receipt?.notice?button('primary','重试保存',()=>call('onRetrySave')):null;
+     main.replaceChildren(node('section','result-panel',node('span','kicker','MATCH RESULT'),node('h1',null,titleText),
+       poses.length ? node('div','outcome-poses',...poses) : null,lines,
+-      node('div','actions',saveRetry,next,b.onlineRole?null:button(next||saveRetry?'minor':'primary','再来一局',()=>call('onRetry')),
++      node('div','actions',saveRetry,recruitNext,next,b.onlineRole?null:button(next||saveRetry?'minor':'primary','再来一局',()=>call('onRetry')),
+         stage?button('minor','角色养成',()=>openCharacters('result')):null,
+         stage?button('quiet','返回关卡',()=>go('stages')):null,button('quiet','返回大厅',()=>call('onExit')))));
+   }

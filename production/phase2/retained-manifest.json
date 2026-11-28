@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "version": "0.2.0-rc.1+8cd3728b4104",
+  "entry": "index.html",
+  "entry_bytes": 21975104,
+  "entry_sha256": "372b2d9c472a5ff83d3f6c509dca4924ff9d6ea19d3ac831120ea782991aa8f3",
+  "canonical_content_sha256": "8cd3728b4104f86ac7785494e5be1b9926b584f7550b6534b8788b7ac7fba0cc",
+  "base_sha256": "e3baced22fab7fa90989c507c212ee5f56da2986056444df3e154febc3957d16",
+  "overrides_sha256": {
+    "inline-game-config.json": "f9239adcd867955065cfa9c414e674004ed4770b91ab9ba2b13685c0d622e092",
+    "main.mjs": "b420326d875ad30f6038f65a4cc62c08a7364bfc45ad8153efe2e2fe85b3d670",
+    "online-room.mjs": "43d38dc478da342d4a3cf396efa7b6af1f4b70a20ea6210894418f3e225064b8",
+    "playtest-log.mjs": "9c89da416499df02eca688d6c4b6d529606a57701d004a207abeb7ec55ed40aa",
+    "progress.mjs": "ce35932a2928cce9321fa85716e3b18c2461ea0e573d7866d8f17ac24594f5df",
+    "room-lobby.mjs": "a8e442e2b87bd9f9f369a56e4a1759e72257f688fafce5ef7743892b8b707d45",
+    "ui.mjs": "d62f7452b2c158ebe0af1ba4b3135945ac724b7783be6690022c81af9410f301"
+  },
+  "content_profile_sha256": null
+}

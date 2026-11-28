@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>回声练习场 · 二期内测邀请</title>
+  <style>
+    :root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#101d1e;color:#f0eee3}
+    body{margin:0;min-height:100vh;display:grid;place-items:center}
+    main{width:min(88vw,32rem);margin:2rem auto}label,input,button{display:block;font:inherit}
+    input{box-sizing:border-box;width:100%;padding:.7rem;border:1px solid #68817b;border-radius:.45rem;background:#192b2c;color:inherit}
+    button{margin-top:.7rem;padding:.6rem 1rem;border:0;border-radius:.45rem;background:#9cdec6;color:#102625;cursor:pointer}
+  </style>
+</head><body><main>
+<h1>回声练习场 · 二期内测</h1>
+<p id="status" role="status">请粘贴房主发来的完整邀请链接。</p>
+<form id="join"><label for="invitation">试玩邀请链接</label>
+<input id="invitation" type="password" required autocomplete="off" spellcheck="false">
+<button type="submit">进入试玩</button></form>
+<noscript>请在浏览器中启用 JavaScript。</noscript>
+</main><script>
+(() => {
+  'use strict';
+  const release = __RELEASE_METADATA__;
+  const status = document.getElementById('status');
+  const form = document.getElementById('join');
+  const field = document.getElementById('invitation');
+  const readKey = url => /^#t=([A-Za-z0-9_-]{43})$/.exec(url.hash)?.[1];
+  const entryPath = url => url.pathname.replace(/\/index\.html$/, '/');
+  function reset(message) {
+    form.hidden = false;
+    field.value = '';
+    status.textContent = message;
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    try {
+      const target = new URL(field.value.trim());
+      const here = new URL(location.href);
+      if (target.origin !== here.origin || entryPath(target) !== entryPath(here) ||
+          target.username || target.password || !readKey(target)) {
+        throw new Error();
+      }
+      history.replaceState(null, '', target.href);
+      field.value = '';
+      open();
+    } catch {
+      reset('请粘贴本期试玩的完整邀请链接。');
+    }
+  });
+  async function open() {
+    const token = readKey(new URL(location.href));
+    if (!token) return;
+    form.hidden = true;
+    if (!globalThis.crypto?.subtle || !globalThis.DecompressionStream) {
+      reset('请用支持 HTTPS 与解压缩的新版浏览器打开邀请。');
+      return;
+    }
+    status.textContent = '正在载入内测版本…';
+    try {
+      const keyBytes = Uint8Array.from(atob(token.replace(/-/g, '+').replace(/_/g, '/') + '='), c => c.charCodeAt(0));
+      const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+      const response = await fetch(new URL('./' + release.blob, location.href), {credentials:'omit', referrerPolicy:'no-referrer'});
+      if (!response.ok) throw new Error();
+      const ciphertext = new Uint8Array(await response.arrayBuffer());
+      if (ciphertext.length < 29) throw new Error();
+      const gzip = await crypto.subtle.decrypt({name:'AES-GCM', iv:ciphertext.subarray(0, 12)}, key, ciphertext.subarray(12));
+      const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const html = await new Response(stream).arrayBuffer();
+      const sum = await crypto.subtle.digest('SHA-256', html);
+      const hex = Array.from(new Uint8Array(sum), x => x.toString(16).padStart(2, '0')).join('');
+      if (hex !== release.plainSha256) throw new Error();
+      const content = new TextDecoder('utf-8', {fatal:true}).decode(html);
+      const render = document;
+      render.open();
+      render.write(content);
+      render.close();
+    } catch {
+      reset('此邀请无法载入该版本。请检查网络或粘贴房主最新的完整邀请。');
+    }
+  }
+  open();
+})();
+</script></body></html>
