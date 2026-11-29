@@ -42,16 +42,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--profile', choices=['retained','original'], required=True)
+    parser.add_argument('--profile', choices=['retained'], help=argparse.SUPPRESS)
     args = parser.parse_args()
     out = args.out.resolve()
     if args.base.resolve() in (out/'index.html', out/'manifest.json'):
         parser.error('Choose a different output directory from the original package.')
-    profile = HERE/'original'/'make_original.py' if args.profile == 'original' else None
     with tempfile.TemporaryDirectory(prefix='phase2-source-') as tmp:
         changed = Path(tmp)
         prepare(args.base, changed)
-        html, receipt = pack.build(args.base, changed, profile=profile)
+        html, receipt = pack.build(args.base, changed)
         pack.save(out, html, receipt)
     record = pack.verify(out)
     print(record['version'], record['entry_sha256'], out/'index.html')

@@ -3,7 +3,6 @@
 import argparse
 import base64
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -53,7 +52,7 @@ def set_script_text(html, tag, content):
 def versioned_html(html, current_version, next_version):
     start, end, raw = script_text(html, CONFIG_TAG)
     if json.loads(raw).get('version') != current_version:
-        raise ValueError('The content profile must preserve the build-managed configuration version')
+        raise ValueError('Unexpected version in inline-game-config')
     current = inline_json(current_version)
     if raw.count(current) != 1:
         raise ValueError('Expected exactly one build version in inline-game-config')
@@ -117,28 +116,19 @@ def apply_overrides(html, files, release):
     return html
 
 
-def apply_profile(html, profile):
-    # Profiles are explicitly selected, trusted build-time source kept with the release.
-    spec = importlib.util.spec_from_file_location('nailong_content_profile', profile)
-    if spec is None or spec.loader is None:
-        raise ValueError(f'Cannot load content profile: {profile}')
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    sys.path.insert(0, str(profile.resolve().parent))
-    try:
-        # Read exact bytes on every build; timestamp-based bytecode can become stale
-        # when a profile generator rewrites equal-sized source within one second.
-        exec(compile(profile.read_bytes(), str(profile), "exec"), module.__dict__)
-        html = module.apply_to_html(html)
-    finally:
-        sys.path.pop(0)
-        sys.modules.pop(spec.name, None)
-    if not isinstance(html, str):
-        raise ValueError('apply_to_html must return an HTML string')
-    return html
+def validate_roster(html):
+    names = json.loads(Path(__file__).with_name('roster.json').read_text(encoding='utf-8'))
+    config = json.loads(script_text(html, CONFIG_TAG)[2])
+    archive_tag = '<script type="application/json" id="fighter-archive-content">'
+    entries = json.loads(script_text(html, archive_tag)[2])['fighters']
+    roster = config['roster']
+    selected = {key: config['characters'][key]['name'] for key in roster}
+    portraits = {fighter['id']: fighter['name'] for fighter in entries}
+    if len(roster) != len(names) or len(entries) != len(names) or selected != names or portraits != names:
+        raise ValueError('The selection screen and fighter archive must both use the T07 roster')
 
 
-def build(base, overrides, release=DEFAULT_RELEASE, profile=None):
+def build(base, overrides, release=DEFAULT_RELEASE):
     if re.fullmatch(RELEASE_PATTERN, release) is None:
         raise ValueError('Use a semantic release number such as 0.2.0-rc.1')
     template = base.read_bytes()
@@ -146,8 +136,7 @@ def build(base, overrides, release=DEFAULT_RELEASE, profile=None):
         raise ValueError('Base SHA-256 mismatch. Use the original T07 desktop file with online multiplayer.')
     files = collect_overrides(overrides)
     html = apply_overrides(template.decode('utf-8'), files, release)
-    if profile is not None:
-        html = apply_profile(html, profile)
+    validate_roster(html)
     # The placeholder breaks the cyclic dependency between the ID and its own printed value.
     content_hash = digest(html.encode('utf-8'))
     build_id = release + '+' + content_hash[:ID_LENGTH]
@@ -157,7 +146,7 @@ def build(base, overrides, release=DEFAULT_RELEASE, profile=None):
         'entry_bytes': len(final_html), 'entry_sha256': digest(final_html),
         'canonical_content_sha256': content_hash, 'base_sha256': BASE_SHA256,
         'overrides_sha256': {name: digest(data) for name, data in files.items()},
-        'content_profile_sha256': digest(profile.read_bytes()) if profile else None,
+        'content_profile_sha256': None,
     }
     return final_html, receipt
 
@@ -212,7 +201,9 @@ def verify(directory):
     if re.fullmatch(RELEASE_PATTERN + r'\+[a-f0-9]{12}', build_id) is None:
         raise ValueError('Invalid manifest version')
     release, suffix = build_id.split('+')
-    canonical = versioned_html(entry.decode('utf-8'), build_id, release + '+' + HASH_MARK)
+    html = entry.decode('utf-8')
+    validate_roster(html)
+    canonical = versioned_html(html, build_id, release + '+' + HASH_MARK)
     actual = digest(canonical.encode('utf-8'))
     if actual != receipt['canonical_content_sha256'] or actual[:ID_LENGTH] != suffix:
         raise ValueError('Content ID mismatch')
@@ -225,17 +216,16 @@ def main():
     parser.add_argument('--overrides', type=Path)
     parser.add_argument('--out', type=Path)
     parser.add_argument('--release', default=DEFAULT_RELEASE)
-    parser.add_argument('--original-profile', type=Path, help='Trusted Python module defining apply_to_html(html)')
     parser.add_argument('--verify', type=Path, metavar='CANDIDATE_DIR')
     args = parser.parse_args()
     if args.verify:
-        if args.base or args.overrides or args.out or args.original_profile:
+        if args.base or args.overrides or args.out:
             parser.error('Use --verify by itself')
         receipt = verify(args.verify)
     else:
         if args.base is None or args.out is None:
             parser.error('Provide --base and --out for a build')
-        html, receipt = build(args.base, args.overrides, args.release, args.original_profile)
+        html, receipt = build(args.base, args.overrides, args.release)
         save(args.out, html, receipt)
     print(f"{receipt['version']}  {receipt['entry_sha256']}  index.html")
 

@@ -4,8 +4,6 @@
 
 本版沿用原有出招窗口，补齐动作结束边界的按键缓存。满能提示显示本机玩家的实际按键，联机结算后双方可留在同一房间发起下一局。
 
-若需重建 rc.1，可检出 `7562cec8e6256628913366669212664321688c75` 并使用该次提交中的构建命令和清单。
-
 ## 输入与环境
 
 | 项目 | 要求 |
@@ -17,27 +15,15 @@
 
 使用未经编辑的输入文件；文件需另行取得。输出为可直接用桌面浏览器打开的 `index.html` 及 `manifest.json`。基线若经过聊天软件或编辑器重编码，构建器会显示哈希不匹配。以下在本目录中运行。
 
-## 保留原表现的内部对照版
+## 奶蛙原阵容版
 
 ```bash
-python3 rebuild.py --base "/path/to/T07-电脑试玩版-含公网双人.html" --profile retained --out "/path/to/dist-retained"
-python3 pack.py --verify "/path/to/dist-retained"
-python3 qa.py "/path/to/dist-retained/index.html"
+python3 rebuild.py --base "/path/to/T07-电脑试玩版-含公网双人.html" --out "/path/to/dist-t07"
+python3 pack.py --verify "/path/to/dist-t07"
+python3 qa.py "/path/to/dist-t07/index.html"
 ```
 
-冻结版的构建号为 `0.2.0-rc.2+734ec2074a55`；HTML 的 SHA-256 为 `c693400932b9c81dfa5cb1ce25cbbf2a4497fc0be378b2710c81a06ce3ead774`。可比较生成的 `manifest.json` 与 `retained-manifest.json`。对照版沿用用户单独提供的历史素材，面向内部验收。
-
-## 原创表现候选版
-
-```bash
-python3 rebuild.py --base "/path/to/T07-电脑试玩版-含公网双人.html" --profile original --out "/path/to/dist-original"
-python3 pack.py --verify "/path/to/dist-original"
-python3 qa.py "/path/to/dist-original/index.html"
-```
-
-原创候选的预期构建号为 `0.2.0-rc.2+c4ae93d8a391`，完整文件摘要见 `original-manifest.json`。原创生成器与五首固定编码曲目见 `original/`。可运行 `python3 original/verify.py "/path/to/dist-original/index.html"` 核对成品角色资产、图片、音频与缺失资源。
-
-两种表现使用各自的构建号。房主与客人须使用同一候选；游戏会拒绝不同构建联机。发布网页和下载文件时应使用同一次构建的产物，并记录构建号。
+冻结版的构建号为 `0.2.0-rc.2+734ec2074a55`；HTML 的 SHA-256 为 `c693400932b9c81dfa5cb1ce25cbbf2a4497fc0be378b2710c81a06ce3ead774`。可比较生成的 `manifest.json` 与 `retained-manifest.json`。玩家与角色档案共用的六个原阵容名称与稳定 ID 见 `roster.json`。房主和访客使用同一构建开房与加入。
 
 ## 复测范围
 
@@ -46,13 +32,13 @@ python3 qa.py "/path/to/dist-original/index.html"
 另可用 Playwright 和 Chromium 对成品的奥义就绪提示进行浏览器专项复测。训练模式通过键盘积攒和消耗能量，房主、客人及同机键位通过可控的 HUD 场景验证。
 
 ```bash
-python3 tests/ultimate-ready-browser.py "/path/to/dist-original/index.html" --chromium "/path/to/chromium" --samples "/path/to/qa-output"
+python3 tests/ultimate-ready-browser.py "/path/to/dist-t07/index.html" --chromium "/path/to/chromium" --samples "/path/to/qa-output"
 ```
 
 在可以访问项目房间服务的环境中，下列命令可选地验证两席入房、准备、输入和结算。线上服务地址是否可达取决于测试网络。
 
 ```bash
-node tests/room-regression.mjs "/path/to/dist-original/index.html" --live
+node tests/room-regression.mjs "/path/to/dist-t07/index.html" --live
 ```
 
 ## 受邀外网试玩

@@ -3,19 +3,19 @@
 `seal.mjs` 使用 Node.js 标准库将一份可独立运行的 `index.html` 压缩为 gzip，用每次随机生成的 AES-256-GCM 密钥和 96 位 IV 加密。托管目录中的网页能校验密文的认证标签和解密后 HTML 的 SHA-256。房主持有含密钥片段的完整邀请链接。拥有该链接的人都可以进入、转发或保存已载入的客户端。
 
 ```sh
-node seal.mjs --html '/候选目录/index.html' \
+node seal.mjs --html '/奶蛙原阵容构建目录/index.html' \
   --site-base 'https://example.org/arcade/phase2/' \
   --public '/新托管目录' --card '/私有目录/房主入口.html'
 ```
 
-只将新托管目录的 `index.html` 和 `game-<摘要>.bin` 两个文件上传到指定 HTTPS 子目录。把房主卡保存在托管目录及 Git 工作树外，命令会校验这两个位置。若候选同目录有 `manifest.json`，封装器同时核对其 HTML 全文件校验和与页面构建号。重新封装会产生新密钥；保留上次目录和卡片可继续使用旧邀请。
+只将新托管目录的 `index.html` 和 `game-<摘要>.bin` 两个文件上传到指定 HTTPS 子目录。把房主卡保存在托管目录及 Git 工作树外，命令会校验这两个位置。封装时会核对选角与档案中的角色 ID 和名称。若候选同目录有 `manifest.json`，封装器同时核对其 HTML 全文件校验和与页面构建号。重新封装会产生新密钥；保留上次目录和卡片可继续使用旧邀请。
 
 房主打开私有卡片、点击“打开房主对战大厅”并创建房间，然后点击游戏中的“复制邀请链接”。该链接带房间码和浏览器本地解密用的片段。访客可以直接打开，也可以在公开入口粘贴。无完整邀请时入口展示表单。受邀内容载入所需的 Web Crypto 及 DecompressionStream 可在支持它们的现代浏览器中使用。实际联机还要求目标站点可访问配置所指的房间服务。
 
 ## 本地浏览器验收
 
 ```sh
-python3 check_invite.py --html '/候选目录/index.html' \
+python3 check_invite.py --html '/奶蛙原阵容构建目录/index.html' \
   --public '/新托管目录' --card '/私有目录/房主入口.html' \
   --chromium '/浏览器/chromium'
 ```

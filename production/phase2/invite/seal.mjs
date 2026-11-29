@@ -39,7 +39,17 @@ async function run() {
   const text = html.toString('utf8');
   const config = text.match(/<script type="application\/json" id="inline-game-config">([\s\S]*?)<\/script>/);
   if (!config) throw Error('Candidate has no embedded game configuration');
-  const version = JSON.parse(config[1]).version;
+  const {version, roster, characters} = JSON.parse(config[1]);
+  const namedRoster = JSON.parse(await readFile(new URL('../roster.json',import.meta.url),'utf8'));
+  const archive = text.match(/<script type="application\/json" id="fighter-archive-content">([\s\S]*?)<\/script>/);
+  const fighters = archive && JSON.parse(archive[1]).fighters;
+  const names = Object.entries(namedRoster);
+  if (!Array.isArray(roster) || !Array.isArray(fighters) ||
+      roster.length !== names.length || fighters.length !== names.length ||
+      !names.every(([id,name]) => roster.includes(id) && characters?.[id]?.name === name &&
+                                  fighters.some(f => f.id === id && f.name === name))) {
+    throw Error('The selection screen and fighter archive must both use the T07 roster');
+  }
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?\+[0-9a-f]{12}$/.test(version)) throw Error('Expected a content-addressed candidate');
   const manifestPath = resolve(dirname(args.html),'manifest.json');
   if (await exists(manifestPath)) {

@@ -18,6 +18,7 @@ TESTS = Path(__file__).resolve().parent/'tests'
 
 def check(html_file):
     html = html_file.read_text(encoding='utf-8')
+    pack.validate_roster(html)
     config = pack.script_text(html, pack.CONFIG_TAG)[2]
     imports = json.loads(pack.script_text(html, pack.IMPORT_MAP)[2])['imports']
     print('Testing', json.loads(config)['version'], flush=True)
